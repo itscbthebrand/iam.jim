@@ -1,0 +1,60 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() { return request.auth != null; }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+    
+    // --- VALIDATION BLUEPRINTS ---
+    
+    function isValidProject(data) {
+      return data.keys().hasAll(['title', 'videoUrl', 'category', 'createdAt'])
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 100
+        && data.videoUrl is string && data.videoUrl.size() > 0 && data.videoUrl.size() <= 500
+        && data.category in ['Ads', 'Documentary', 'Motion Graphics', '3D', 'Digital Content', 'Subtitle']
+        && data.createdAt == request.time;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll(['rating', 'createdAt'])
+        && data.rating is int && data.rating >= 1 && data.rating <= 5
+        && data.comment is string && data.comment.size() <= 1000
+        && data.userName is string && data.userName.size() <= 100
+        && data.createdAt == request.time;
+    }
+
+    // --- RULES ---
+
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Projects collection
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId);
+      allow list: if true; // Publicly listable portfolio
+      
+      // Write access (Harden with schema check)
+      allow create: if isValidId(projectId) && isValidProject(incoming());
+      allow update: if isValidId(projectId) && isValidProject(incoming())
+        && incoming().createdAt == existing().createdAt; // Immutable creation date
+      allow delete: if isValidId(projectId);
+    }
+
+    // Reviews collection
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId);
+      allow list: if true; // Publicly listable reviews
+      
+      // Create reviews (Publicly allowed if valid)
+      allow create: if isValidId(reviewId) && isValidReview(incoming());
+      
+      // Reviews are immutable
+      allow update, delete: if false;
+    }
+  }
+}
